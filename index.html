@@ -160,14 +160,42 @@ function backHome(){if(modalOpen())closeModal();else if(page)go(0);else window.N
 let voices=[],recognition=null
 function loadVoices(){voices=window.speechSynthesis?.getVoices().filter(v=>v.lang.toLowerCase().startsWith('sv'))||[]}
 loadVoices();if(window.speechSynthesis)speechSynthesis.onvoiceschanged=loadVoices
-function stopAudio(){heardTicket++;playback?.pause();if(window.Nord?.hush)Nord.hush();window.speechSynthesis?.cancel();try{recognition?.abort()}catch{}}
-function soundError(){notify('Bitte eine schwedische Stimme in den Spracheinstellungen installieren oder Edge verwenden.')}
-function say(t,slow=false){playback?.pause();let rate=slow ? .65 : s.rate
- if(window.Nord){if(!Nord.speak(t,rate)){soundError();return false}return true}
+let almaWorker=null,almaContext=null,almaNode=null,almaRequest=0,almaReady=false
+function neuralVoice(){return !window.Nord && window.location?.protocol==='https:' && typeof Worker!=='undefined' && !!(window.AudioContext||window.webkitAudioContext)}
+function cancelAlma(){almaRequest++;try{almaNode?.stop()}catch{}almaNode=null}
+function voiceFallback(t,rate){
  if(!window.speechSynthesis){soundError();return false}
  loadVoices();speechSynthesis.cancel();spoken=new SpeechSynthesisUtterance(t);spoken.lang='sv-SE';spoken.rate=rate
- if(voices.length)spoken.voice=voices.find(v=>v.localService)||voices[0];else if(speechSynthesis.getVoices().length){soundError();return false}
- spoken.onerror=e=>{if(!['interrupted','canceled'].includes(e.error))soundError()};speechSynthesis.speak(spoken);return true}
+ if(!voices.length){soundError();return false}
+ spoken.voice=voices.find(v=>/sofie|alma|lisa|hillevi|female|alva|klara/i.test(v.name))||voices.find(v=>v.localService)||voices[0]
+ spoken.onerror=e=>{if(!['interrupted','canceled'].includes(e.error))soundError()};speechSynthesis.speak(spoken);return true
+}
+function sayAlma(t,rate){
+ let id=++almaRequest;try{
+  if(!almaContext)almaContext=new (window.AudioContext||window.webkitAudioContext)()
+  almaContext.resume().catch(()=>{})
+  if(!almaWorker){
+   almaWorker=new Worker('./voice-worker.js')
+   almaWorker.onmessage=({data})=>{
+    if(data.error){if(data.id===almaRequest){notify('Alma konnte nicht geladen werden. Browserstimme wird versucht.');const p=almaPending;if(p)voiceFallback(p.t,p.rate)}return}
+    almaReady=true;if(data.id!==almaRequest)return
+    let b=almaContext.createBuffer(1,data.pcm.length,data.rate);b.copyToChannel(data.pcm,0)
+    almaNode=almaContext.createBufferSource();almaNode.buffer=b;almaNode.connect(almaContext.destination);almaNode.start()
+    notify('Alma · Schwedisch')
+   }
+   almaWorker.onerror=()=>{almaWorker?.terminate();almaWorker=null;const p=almaPending;if(p&&p.id===almaRequest)voiceFallback(p.t,p.rate)}
+  }
+  almaPending={id,t,rate};if(!almaReady)notify('Alma lädt erstmals die KI-Stimme (ca. 100 MB) …')
+  almaWorker.postMessage({id,text:t,pace:rate});return true
+ }catch(e){return voiceFallback(t,rate)}
+}
+let almaPending=null
+function stopAudio(){cancelAlma();heardTicket++;playback?.pause();if(window.Nord?.hush)Nord.hush();window.speechSynthesis?.cancel();try{recognition?.abort()}catch{}}
+function soundError(){notify('Keine schwedische Stimme verfügbar. Bitte Internetverbindung prüfen oder eine schwedische Systemstimme installieren.')}
+function say(t,slow=false){playback?.pause();cancelAlma();window.speechSynthesis?.cancel();let rate=slow ? .65 : s.rate
+ if(window.Nord){if(!Nord.speak(t,rate)){soundError();return false}return true}
+ if(neuralVoice())return sayAlma(t,rate)
+ return voiceFallback(t,rate)}
 function sayCard(id,slow){return say(pair(id)[0],slow)}
 function speechNote(){return '<small class="tiny">Die Diktierfunktion kann Audio an deinen System- oder Browseranbieter senden. Sie vergleicht Wörter, keinen Akzent.</small>'}
 function stats(){let a=Object.values(s.cards),daysAll=Object.values(s.days),n=daysAll.reduce((t,d)=>t+d.n,0),m=daysAll.reduce((t,d)=>t+d.m,0),week=Array.from({length:7},(_,i)=>date(i-6)),max=Math.max(1,...week.map(d=>s.days[d]?.n||0))
@@ -260,7 +288,7 @@ function search(){let str=q.trim().toLowerCase(),d=filter==='Alle',arr=d||filter
 function practiceSelection(){if(!matches.length)return notify('Keine Karten ausgewählt.');begin(shuf(matches.slice(0,q?35:matches.length)).slice(0,12).map(k=>({k,t:'flip'})),'Wortschatz',null)}
 function customCard(){modal('Eigene Karte',`<div class="col"><input id="sv" lang="sv" maxlength="240" placeholder="Schwedisch"><input id="de" maxlength="240" placeholder="Deutsch">${btn('Karte speichern','addCard()','primary')}</div>`)}
 function addCard(){let a=$('sv').value.trim(),b=$('de').value.trim();if(!a||!b)return notify('Bitte beide Seiten ausfüllen.');s.starTime['c'+s.custom.length]=Date.now();s.stars.unshift('c'+s.custom.length);s.custom.push([a,b]);filter='Eigene';q='';save();closeModal()}
-function settings(){modal('Einstellungen',`<div class="col settings">${syncButton()}<label>Dein Name<input id="name" maxlength="24" placeholder="Optional" value="${esc(s.name)}"></label><label>Gelöste Aufgaben pro Tag<select id="goal">${[5,10,15,20,30,50].map(n=>`<option ${n===s.goal?'selected':''}>${n}</option>`).join('')}</select></label><label>Sprechtempo<select id="rate">${[.65,.8,.9,1,1.15].map(n=>`<option value="${n}" ${n===s.rate?'selected':''}>${Math.round(100*n)} %</option>`).join('')}</select></label><small>${window.Nord?'Die App nutzt die schwedische Stimme der Android-Sprachausgabe.':voices.length?'Schwedische Stimmen verfügbar.':'Bei fehlender Stimme in Windows unter Sprache die schwedische Sprachausgabe installieren oder Microsoft Edge verwenden.'} Das Diktat und manche Stimmen benötigen Internet.</small>${btn('Speichern','applySettings()','primary')}${btn('Privater GitHub-Abgleich','syncPanel()','outline')}${btn('Über Lära · Quellen und Lizenz','credits()','link')}</div>`)}
+function settings(){modal('Einstellungen',`<div class="col settings">${syncButton()}<label>Dein Name<input id="name" maxlength="24" placeholder="Optional" value="${esc(s.name)}"></label><label>Gelöste Aufgaben pro Tag<select id="goal">${[5,10,15,20,30,50].map(n=>`<option ${n===s.goal?'selected':''}>${n}</option>`).join('')}</select></label><label>Sprechtempo<select id="rate">${[.65,.8,.9,1,1.15].map(n=>`<option value="${n}" ${n===s.rate?'selected':''}>${Math.round(100*n)} %</option>`).join('')}</select></label><small>${window.Nord?'Die App nutzt die schwedische Stimme der Android-Sprachausgabe.':neuralVoice()?'Alma · weibliche schwedische KI-Stimme. Wird beim ersten Anhören einmalig geladen und danach lokal berechnet.':voices.length?'Schwedische Browserstimme verfügbar.':'Bitte eine schwedische Sprachausgabe installieren.'} Diktat kann Internet benötigen.</small>${!window.Nord&&neuralVoice()?btn(ico('sound')+'Alma anhören',"say('Hej! Jag heter Alma. Vi lär oss svenska tillsammans.')",'outline'):''}${btn('Speichern','applySettings()','primary')}${btn('Privater GitHub-Abgleich','syncPanel()','outline')}${btn('Über Lära · Quellen und Lizenz','credits()','link')}</div>`)}
 function applySettings(){s.name=$('name').value.trim();s.goal=+$('goal').value;s.rate=+$('rate').value;s.settingsAt=Date.now();save();closeModal()}
 function credits(){modal('Über Lära · 2.0',`<div class="col"><h2>Schwedisch für Deutschsprachige</h2><p>Die 40 Lektionen orientieren sich an A1 bis B2. Die Stufen sind keine geprüfte Einstufung. Ergänze das Training mit längeren Texten, Gesprächen mit Muttersprachlern und Feedback.</p><h3>Wörterbuch</h3><p>FreeDict + WikDict swe-deu 2026.12.07 · © 2002–2026 Wiktionary contributors · © 2014–2026 Karl Bartel (WikDict). Über DBnary aus Wiktionary. Auswahl und Konvertierung der TEI-Felder, Zusammenfassung von Übersetzungen und Ergänzung der Artikel aus Genusangaben. Diese bearbeiteten Wörterbuchdaten stehen unter <a target="_blank" rel="noopener" href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>.</p><div class="flow"><a target="_blank" rel="noopener" href="https://freedict.org/downloads/">FreeDict</a> · <a target="_blank" rel="noopener" href="https://www.wikdict.com/">WikDict</a> · <a target="_blank" rel="noopener" href="https://sv.wiktionary.org/">Versionsgeschichten der Wörter</a></div><h3>Lernprinzipien</h3><p>Paul Nation, The Four Strands (2007). Kim & Webb, The Effects of Spaced Practice on Second Language Learning (2022). Eigener Wiederholungsplan mit 1, 3, 7, 14, 30, 60 und 120 Tagen.</p><p>Ohne GitHub-Verbindung bleibt dein Lernstand lokal. Mit Verbindung speicherst du ihn in deinem privaten Repository. Die optionalen Sprachfunktionen verwenden Dienste deines Geräts. Deinstallation und Löschen der Browserdaten können den Lernstand entfernen.</p></div>`)}
 function backup(){modal('Lernstand übertragen',`<div class="col"><p>Kopiere diesen Text und bewahre ihn privat auf. Füge ihn auf dem anderen Gerät unter Einstellungen → Lernstand übertragen ein. Ein Import ersetzt den dortigen Stand.</p><textarea id="data" rows="6" spellcheck="false" aria-label="Lernstand">${esc(JSON.stringify({...s,paused:null}))}</textarea>${btn('Text kopieren','copyData()','primary')}${btn('Feld für Import leeren',`$('data').value='';$('data').focus()`,'outline')}${btn('Import prüfen','importData()','outline')}<small>Eine gerade offene Übung wird nicht übertragen. Karten, Tageswerte und abgeschlossene Lektionen bleiben erhalten.</small></div>`)}
