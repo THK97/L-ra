@@ -1,0 +1,11 @@
+Lära · Alma
+
+Swedish female voice: Alma (sv_SE-alma-medium) by yeagersthlm, trained on NST Swedish TTS Dataset. See voice/MODEL_CARD for full model attribution. Model distributed through rhasspy/piper-voices. CC BY 4.0 as described by its author.
+Model: https://huggingface.co/rhasspy/piper-voices/tree/main/sv/sv_SE/alma/medium
+Original author: https://huggingface.co/yeagersthlm/piper-voice-sv-alma
+License: https://creativecommons.org/licenses/by/4.0/
+
+Text-to-speech runtime: ONNX Runtime Web 1.17.3 (MIT), Microsoft; https://github.com/microsoft/onnxruntime
+Phonemizer: @diffusionstudio/piper-wasm 1.0.0 and eSpeak NG (GPL), distributed as separate runtime assets. Sources: https://github.com/diffusionstudio/piper-wasm and https://github.com/espeak-ng/espeak-ng
+
+All synthesized speech is calculated on the user's device. No speech-service account is required.
